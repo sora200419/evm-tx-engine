@@ -22,4 +22,4 @@ DEX, cross-chain, frontend, cloud deployment, mainnet or testnet funds.
 - [x] One idempotency key creates one transfer, also under concurrent requests.
 - [x] A stuck transaction is replaced; the original is `REPLACED`.
 - [x] A lost or failed broadcast never produces a second transfer.
-- [ ] CI is green.
+- [x] CI is green.

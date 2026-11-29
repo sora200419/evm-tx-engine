@@ -10,7 +10,7 @@
 - [x] First `harness-review`: findings fixed
 - [x] Second review: fee bump failure no longer skips the re-send; mid-run Redis loss covered by a test
 - [x] Third review: PASS
-- [ ] Commit, create the public repo `sora200419/evm-tx-engine`, push, CI green
+- [x] Public repo `sora200419/evm-tx-engine` pushed; CI green on f1ff557 (37 tests)
 - [x] README "Status" states what was verified
 
 ## Slice 2: ERC-20 indexer
