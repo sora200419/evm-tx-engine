@@ -25,3 +25,4 @@ Local and CI only. Chain id 31337; the service refuses any other. No hosting.
 - README states only what a test has verified.
 
 # Mishaps and Prevention Rules
+- **[2026-11-29] Gas for contract calls covers state that changes before mining**: When setting a gas limit from an estimate for a contract call, test the state change between signing and mining that makes it dearer (such as a recipient balance emptied to zero) with the transactions' order asserted. (F-004)

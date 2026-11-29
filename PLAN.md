@@ -19,7 +19,7 @@
 - [x] First `harness-review` of this slice: gas margin too small for an emptied recipient; six guards had no test (both fixed)
 - [x] 55 guard-removal mutations, each caught by a test
 - [x] Re-review: PASS
-- [ ] Push, CI green
+- [x] Pushed; CI green on 21b5e8d (63 tests)
 
 ## Slice 3: ERC-20 deposit indexer
 Not started.
