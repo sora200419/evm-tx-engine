@@ -114,6 +114,25 @@ describe("Redis unreachable", () => {
     await app.close();
     expect(Date.now() - at).toBeLessThan(20_000);
   });
+
+  it("raises no uncaught error when closed while a connection attempt is in flight", async () => {
+    await start({ REDIS_URL: "redis://127.0.0.1:1" });
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    type Owned = { connection: NodeJS.EventEmitter; blockingConnection: NodeJS.EventEmitter };
+    const { consumer, worker, queue } = app.get(WithdrawalQueue) as unknown as {
+      consumer: NodeJS.EventEmitter;
+      worker: Owned;
+      queue: Owned;
+    };
+    const connections = [worker.connection, worker.blockingConnection, queue.connection];
+    await sleep(300);
+    await new Promise((resolve) => consumer.once("connecting", resolve));
+    closed = true;
+    await app.close();
+    // Which connection fails late depends on timing, so check each one directly as well.
+    expect(connections.map((c) => c.listenerCount("error") > 0)).toEqual([true, true, true]);
+    await sleep(1_500); // Jest fails the test on any uncaught error raised meanwhile
+  });
 });
 
 /** A TCP pass-through to Redis that can be cut, so an outage starts while the app is running. */

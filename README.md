@@ -3,7 +3,7 @@
 A small hot-wallet withdrawal engine for EVM chains, built to work through the failure cases: concurrent nonces, lost RPC replies, stuck transactions and repeated requests. NestJS, PostgreSQL, Redis (BullMQ), viem. **Local test chain (anvil) only**: it refuses to start on any other chain id.
 
 ## Status
-Native ETH withdrawals work against anvil. `pnpm test` runs 36 tests against real PostgreSQL, Redis and anvil, including 50 concurrent withdrawals, lost broadcast replies, a stuck transaction that is replaced, and Redis being unreachable. Lost replies and RPC errors are simulated inside the process. No ERC-20 and no indexer yet.
+Native ETH withdrawals work against anvil. `pnpm test` runs 37 tests against real PostgreSQL, Redis and anvil, including 50 concurrent withdrawals, lost broadcast replies, a stuck transaction that is replaced, and Redis being unreachable. Lost replies and RPC errors are simulated inside the process. No ERC-20 and no indexer yet.
 
 ## Design
 - `POST /withdrawals` needs an API key and an `Idempotency-Key`. One key is one withdrawal (a unique constraint); reusing it for a different request answers 409.

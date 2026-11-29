@@ -16,6 +16,25 @@ export const REQUEUE_AFTER_MS = 30_000;
 const ENQUEUE_TIMEOUT_MS = 3_000;
 const CLOSE_TIMEOUT_MS = 5_000;
 
+/**
+ * On close BullMQ removes its connections' listeners although their start-up may still be pending.
+ * If that then fails (Redis away, a connect attempt in flight) it emits "error" with nobody
+ * listening, which Node treats as uncaught. Keep one listener (BullMQ 5.81.6 internals).
+ */
+function keepErrorsHandled(owner: object | undefined): void {
+  type Emitter = { on(event: string, listener: (err: unknown) => void): unknown; removeAllListeners(event?: string): unknown };
+  const { connection, blockingConnection } = (owner ?? {}) as { connection?: Emitter; blockingConnection?: Emitter };
+  for (const emitter of [connection, blockingConnection]) {
+    if (!emitter) continue;
+    const removeAll = emitter.removeAllListeners.bind(emitter);
+    emitter.removeAllListeners = (event?: string) => {
+      removeAll(...((event === undefined ? [] : [event]) as [string?]));
+      emitter.on("error", (err) => console.error("redis after close:", describe(err)));
+      return emitter;
+    };
+  }
+}
+
 @Injectable()
 export class WithdrawalQueue implements OnApplicationBootstrap, OnModuleDestroy {
   private producer!: Redis;
@@ -95,6 +114,8 @@ export class WithdrawalQueue implements OnApplicationBootstrap, OnModuleDestroy 
   // work cut off after that is safe because signed bytes are stored before they are broadcast.
   async onModuleDestroy(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    keepErrorsHandled(this.worker);
+    keepErrorsHandled(this.queue);
     for (const [what, closing] of [
       ["monitor pass", () => this.running],
       // Without Redis a graceful close waits for an event that never comes and leaves BullMQ's
