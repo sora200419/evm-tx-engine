@@ -8,6 +8,7 @@ import { WalletLock } from "../wallet-lock";
 import { replacementFees } from "./fees";
 import { Attempt, Withdrawal, Withdrawals } from "./repository";
 import { Sender } from "./sender";
+import { movedTokens, transactionFor } from "./transfers";
 
 const LOOKUPS = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -55,8 +56,17 @@ export class Monitor {
     }
 
     if (mined) {
+      // A receipt proves the node got it, even if its reply to the broadcast was lost.
+      await this.withdrawals.markSubmitted(w.id, mined.attempt.id, this.clock.now());
       const confirmations = (await this.chain.blockNumber()) - mined.receipt.blockNumber + 1n;
       if (confirmations < BigInt(this.config.confirmations)) return;
+      const { succeeded, logs } = mined.receipt;
+      if (succeeded && w.token && !movedTokens(logs, w.token, this.chain.address, w.to, w.amount)) {
+        // Something may have moved, so it is neither CONFIRMED nor FAILED: a person decides.
+        if (!w.needsReview) console.error(`monitor ${w.id}: mined without the expected token Transfer, needs review`);
+        await this.withdrawals.setNeedsReview(w.id, this.clock.now());
+        return;
+      }
       await this.withdrawals.finalize(w.id, mined.attempt.id, mined.receipt.succeeded, this.clock.now());
       return;
     }
@@ -100,11 +110,12 @@ export class Monitor {
         return null;
       }
       // A bump the wallet cannot pay would be rejected; keep re-sending the affordable one instead.
-      if (w.amount + latest.gas * fees.maxFeePerGas > (await this.chain.balance())) {
+      const request = transactionFor(w);
+      if (request.value + latest.gas * fees.maxFeePerGas > (await this.chain.balance())) {
         console.error(`monitor ${id}: stuck, but the wallet cannot pay a higher fee`);
         return null;
       }
-      const tx = await this.chain.sign({ to: w.to, value: w.amount, gas: latest.gas, nonce: w.nonce, ...fees });
+      const tx = await this.chain.sign({ ...request, gas: latest.gas, nonce: w.nonce, ...fees });
       const added = await this.withdrawals.addReplacement(
         { withdrawalId: id, hash: tx.hash, rawTx: tx.rawTx, gas: latest.gas, ...fees },
         this.clock.now(),

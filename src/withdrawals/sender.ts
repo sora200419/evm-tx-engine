@@ -8,6 +8,10 @@ import { CLOCK, Clock, describe } from "../common";
 import { CONFIG, Config } from "../config";
 import { WalletLock } from "../wallet-lock";
 import { Attempt, Withdrawal, Withdrawals } from "./repository";
+import { transactionFor } from "./transfers";
+
+/** Unused gas is not charged; it only has to be affordable. */
+const TOKEN_GAS_HEADROOM = 25_000n;
 
 @Injectable()
 export class Sender {
@@ -27,10 +31,28 @@ export class Sender {
     if (found.from !== this.chain.address) return;
 
     await this.withdrawals.touch(id, this.clock.now());
-    const request = { to: found.to, value: found.amount };
+    // The allowlist or a limit may have changed since the request was accepted.
+    const limit = found.token ? this.config.tokenLimits.get(found.token) : this.config.maxWithdrawalWei;
+    if (limit === undefined || found.amount > limit) {
+      const code = limit === undefined ? "TOKEN_NOT_ALLOWED" : "AMOUNT_OVER_LIMIT";
+      await this.withdrawals.failUnsigned(id, code, this.clock.now());
+      return;
+    }
+
+    const request = transactionFor(found);
     let gas: bigint;
     try {
       gas = await this.chain.estimateGas(request);
+      if (found.token) {
+        const refused = await this.chain.simulateTokenCall(request);
+        if (refused) {
+          await this.withdrawals.failUnsigned(id, refused, this.clock.now());
+          return;
+        }
+        // A token transfer can cost more by the time it is mined: if the recipient's balance is
+        // emptied meanwhile, writing it costs a new storage slot (about 17,000 gas more).
+        gas = (gas * 6n) / 5n + TOKEN_GAS_HEADROOM;
+      }
     } catch (err) {
       const permanent = permanentEstimateError(err);
       if (!permanent) throw err;
@@ -51,20 +73,28 @@ export class Sender {
     const current = await this.withdrawals.find(found.id);
     if (!current || current.status !== "PENDING" || current.nonce !== null) return null;
 
-    const [{ mined, balance }, pending, highest] = await Promise.all([
+    const [{ blockNumber, mined, balance }, pending, highest] = await Promise.all([
       this.chain.minedState(),
       this.chain.transactionCount("pending"),
       this.withdrawals.highestNonce(from),
     ]);
     // Checked against everything already signed, so a nonce is not handed to an unpayable transfer.
-    const cost = found.amount + gas * fees.maxFeePerGas;
+    const request = transactionFor(found);
+    const cost = request.value + gas * fees.maxFeePerGas;
     if ((await this.withdrawals.reserved(from, mined)) + cost > balance) {
       await this.withdrawals.failUnsigned(found.id, "INSUFFICIENT_FUNDS", this.clock.now());
       return null;
     }
+    if (found.token) {
+      const held = await this.chain.tokenBalance(found.token, blockNumber);
+      if ((await this.withdrawals.reservedToken(from, found.token, mined)) + found.amount > held) {
+        await this.withdrawals.failUnsigned(found.id, "INSUFFICIENT_TOKEN_BALANCE", this.clock.now());
+        return null;
+      }
+    }
 
     const nonce = Math.max(pending, highest === null ? 0 : highest + 1);
-    const tx = await this.chain.sign({ to: found.to, value: found.amount, gas, nonce, ...fees });
+    const tx = await this.chain.sign({ ...request, gas, nonce, ...fees });
     // A duplicate nonce violates the unique constraint and throws: the job is retried.
     const stored = await this.withdrawals.assignNonce(
       nonce,

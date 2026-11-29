@@ -3,11 +3,13 @@ import { Inject, Injectable, OnModuleInit } from "@nestjs/common";
 import {
   BaseError,
   createPublicClient,
+  erc20Abi,
   ExecutionRevertedError,
   Hex,
   http,
   InsufficientFundsError,
   keccak256,
+  Log,
   TransactionReceiptNotFoundError,
 } from "viem";
 import { privateKeyToAccount, PrivateKeyAccount } from "viem/accounts";
@@ -25,6 +27,7 @@ export interface Fees {
 export interface TransferRequest {
   to: Hex;
   value: bigint;
+  data?: Hex;
 }
 
 export interface Signed {
@@ -35,6 +38,7 @@ export interface Signed {
 export interface Receipt {
   succeeded: boolean;
   blockNumber: bigint;
+  logs: Log[];
 }
 
 /** A failure that will not go away by retrying, or null if it might. */
@@ -75,7 +79,30 @@ export class Chain implements OnModuleInit {
   }
 
   estimateGas(request: TransferRequest): Promise<bigint> {
-    return this.client.estimateGas({ account: this.account.address, to: request.to, value: request.value });
+    return this.client.estimateGas({ account: this.account.address, ...request });
+  }
+
+  /**
+   * Runs a token transfer without sending it. Not reverting is not enough: a token may answer
+   * false, and a call to an address with no code "succeeds" while doing nothing.
+   */
+  async simulateTokenCall(request: TransferRequest): Promise<"NOT_A_TOKEN" | "TRANSFER_REFUSED" | null> {
+    const code = await this.client.getCode({ address: request.to });
+    if (!code || code === "0x") return "NOT_A_TOKEN";
+    const { data } = await this.client.call({ account: this.account.address, ...request });
+    // No return data is accepted (USDT does that); anything returned must be true.
+    if (!data || data === "0x") return null;
+    return BigInt(data) === 1n ? null : "TRANSFER_REFUSED";
+  }
+
+  tokenBalance(token: Hex, blockNumber: bigint): Promise<bigint> {
+    return this.client.readContract({
+      address: token,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [this.account.address],
+      blockNumber,
+    });
   }
 
   async sign(request: TransferRequest & Fees & { nonce: number; gas: bigint }): Promise<Signed> {
@@ -90,7 +117,7 @@ export class Chain implements OnModuleInit {
   async getReceipt(hash: Hex): Promise<Receipt | null> {
     try {
       const receipt = await this.client.getTransactionReceipt({ hash });
-      return { succeeded: receipt.status === "success", blockNumber: receipt.blockNumber };
+      return { succeeded: receipt.status === "success", blockNumber: receipt.blockNumber, logs: receipt.logs };
     } catch (err) {
       if (err instanceof TransactionReceiptNotFoundError) return null;
       throw err;
@@ -106,13 +133,13 @@ export class Chain implements OnModuleInit {
   }
 
   /** Mined count and balance read at the same block, so a new block cannot count a transfer twice. */
-  async minedState(): Promise<{ mined: number; balance: bigint }> {
+  async minedState(): Promise<{ blockNumber: bigint; mined: number; balance: bigint }> {
     const blockNumber = await this.blockNumber();
     const [mined, balance] = await Promise.all([
       this.client.getTransactionCount({ address: this.account.address, blockNumber }),
       this.client.getBalance({ address: this.account.address, blockNumber }),
     ]);
-    return { mined, balance };
+    return { blockNumber, mined, balance };
   }
 
   /** "latest": mined transactions. "pending": also those waiting in the node's mempool. */

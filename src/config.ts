@@ -1,3 +1,4 @@
+import { getAddress, Hex, isAddress } from "viem";
 import { z } from "zod";
 
 const integer = z.string().regex(/^\d+$/, "must be a non-negative integer");
@@ -9,6 +10,22 @@ const schema = z.object({
   HOT_WALLET_PRIVATE_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "must be a 0x-prefixed 32 byte hex key"),
   API_KEY: z.string().min(16, "must be at least 16 characters"),
   MAX_WITHDRAWAL_WEI: integer.default("1000000000000000000"),
+  /**
+   * The ERC-20 tokens that may be withdrawn, each with its per-withdrawal limit in the token's
+   * smallest unit: "0xToken:1000000,0xOther:5000". Empty turns token withdrawals off.
+   */
+  TOKEN_LIMITS: z
+    .string()
+    .default("")
+    .refine(
+      (v) => v === "" || v.split(",").every((entry) => /^0x[0-9a-fA-F]{40}:[1-9]\d*$/.test(entry) && isAddress(entry.split(":")[0])),
+      'must be "address:limit" pairs separated by commas, limits as plain integers',
+    )
+    // Otherwise the last entry would silently win and could raise a limit.
+    .refine((v) => {
+      const addresses = v.split(",").filter(Boolean).map((entry) => entry.split(":")[0].toLowerCase());
+      return new Set(addresses).size === addresses.length;
+    }, "lists a token twice"),
   MAX_FEE_PER_GAS_WEI: integer.default("500000000000"),
   CONFIRMATIONS: integer.default("3"),
   STUCK_AFTER_MS: integer.default("60000"),
@@ -25,6 +42,8 @@ export interface Config {
   privateKey: `0x${string}`;
   apiKey: string;
   maxWithdrawalWei: bigint;
+  /** Allowed tokens (checksummed address) and their per-withdrawal limits. */
+  tokenLimits: Map<Hex, bigint>;
   maxFeePerGasWei: bigint;
   confirmations: number;
   stuckAfterMs: number;
@@ -50,6 +69,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     privateKey: v.HOT_WALLET_PRIVATE_KEY as `0x${string}`,
     apiKey: v.API_KEY,
     maxWithdrawalWei: BigInt(v.MAX_WITHDRAWAL_WEI),
+    tokenLimits: new Map(
+      v.TOKEN_LIMITS.split(",")
+        .filter(Boolean)
+        .map((entry) => [getAddress(entry.split(":")[0]), BigInt(entry.split(":")[1])]),
+    ),
     maxFeePerGasWei: BigInt(v.MAX_FEE_PER_GAS_WEI),
     confirmations: Math.max(1, Number(v.CONFIRMATIONS)),
     stuckAfterMs: Number(v.STUCK_AFTER_MS),

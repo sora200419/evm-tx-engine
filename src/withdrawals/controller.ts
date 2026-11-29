@@ -22,7 +22,7 @@ import { Chain, CHAIN_ID } from "../chain";
 import { CLOCK, Clock } from "../common";
 import { CONFIG, Config } from "../config";
 import { WithdrawalQueue } from "./queue";
-import { Withdrawals } from "./repository";
+import { Withdrawal, Withdrawals } from "./repository";
 
 export const apiError = (status: number, code: string, message: string) => new HttpException({ error: { code, message } }, status);
 
@@ -39,14 +39,16 @@ export class ApiKeyGuard implements CanActivate {
   }
 }
 
-const bodySchema = z.strictObject({
-  to: z
-    .string()
-    .refine((v) => isAddress(v), "must be an EVM address with a valid checksum")
-    .refine((v) => v !== zeroAddress, "must not be the zero address"),
-  // A string of wei: JSON numbers lose precision and "1.5" or "1,5" would be ambiguous.
-  amountWei: z.string().max(78).regex(/^[1-9]\d*$/, "must be a positive integer string in wei"),
-});
+const address = z
+  .string()
+  .refine((v) => isAddress(v), "must be an EVM address with a valid checksum")
+  .refine((v) => v !== zeroAddress, "must not be the zero address");
+// A string in the smallest unit: JSON numbers lose precision and "1.5" or "1,5" would be ambiguous.
+const units = z.string().max(78).regex(/^[1-9]\d*$/, "must be a positive integer string in the smallest unit");
+
+// ETH: { to, amountWei }. ERC-20: { to, token, amount }. Mixing the two is rejected.
+const ethBody = z.strictObject({ to: address, amountWei: units });
+const tokenBody = z.strictObject({ to: address, token: address, amount: units });
 
 const idempotencyKey = z.string().regex(/^[\x21-\x7e]{1,128}$/);
 
@@ -65,18 +67,35 @@ export class WithdrawalsController {
   async create(@Headers("idempotency-key") key: unknown, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     const parsedKey = idempotencyKey.safeParse(key);
     if (!parsedKey.success) throw apiError(400, "INVALID_IDEMPOTENCY_KEY", "Send an Idempotency-Key header of 1 to 128 characters.");
-    const parsed = bodySchema.safeParse(body);
+    const isToken = typeof body === "object" && body !== null && "token" in body;
+    const parsed = (isToken ? tokenBody : ethBody).safeParse(body);
     if (!parsed.success) {
       const detail = parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
       throw apiError(400, "INVALID_REQUEST", detail);
     }
-    const to = getAddress(parsed.data.to);
-    const amount = BigInt(parsed.data.amountWei);
-    if (amount > this.config.maxWithdrawalWei) {
+    const data = parsed.data as { to: string; token?: string; amount?: string; amountWei?: string };
+    const to = getAddress(data.to);
+    const token = data.token ? getAddress(data.token) : null;
+    const amount = BigInt((token ? data.amount : data.amountWei)!);
+
+    const requestHash = digest(`${CHAIN_ID}:${to}:${amount}${token ? `:${token}` : ""}`).toString("hex");
+    // A repeat of an accepted request gets its withdrawal back, even if limits have changed since:
+    // a refusal here could make the caller pay some other way as well.
+    const earlier = await this.withdrawals.findByKey(parsedKey.data);
+    if (earlier) return this.repeated(earlier, requestHash, res);
+
+    let limit = this.config.maxWithdrawalWei;
+    if (token) {
+      const tokenLimit = this.config.tokenLimits.get(token);
+      if (tokenLimit === undefined) throw apiError(422, "TOKEN_NOT_ALLOWED", "This token is not on the allowlist.");
+      // Tokens sent to their own contract are usually lost.
+      if (to === token) throw apiError(400, "INVALID_REQUEST", "to: must not be the token contract");
+      limit = tokenLimit;
+    }
+    if (amount > limit) {
       throw apiError(422, "AMOUNT_OVER_LIMIT", "This amount is over the per-withdrawal limit and needs manual approval.");
     }
 
-    const requestHash = digest(`${CHAIN_ID}:${to}:${amount}`).toString("hex");
     const created = await this.withdrawals.insert({
       id: randomUUID(),
       idempotencyKey: parsedKey.data,
@@ -84,6 +103,7 @@ export class WithdrawalsController {
       chainId: CHAIN_ID,
       from: this.chain.address,
       to,
+      token,
       amount,
       at: this.clock.now(),
     });
@@ -93,7 +113,11 @@ export class WithdrawalsController {
       return this.view(created.id);
     }
 
-    const existing = (await this.withdrawals.findByKey(parsedKey.data))!;
+    // Another request with this key was stored first.
+    return this.repeated((await this.withdrawals.findByKey(parsedKey.data))!, requestHash, res);
+  }
+
+  private repeated(existing: Withdrawal, requestHash: string, res: Response) {
     if (existing.requestHash !== requestHash) {
       throw apiError(409, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used for a different request.");
     }
@@ -115,7 +139,8 @@ export class WithdrawalsController {
       id: w.id,
       status: w.status,
       to: w.to,
-      amountWei: w.amount.toString(),
+      token: w.token,
+      ...(w.token ? { amount: w.amount.toString() } : { amountWei: w.amount.toString() }),
       nonce: w.nonce,
       errorCode: w.errorCode,
       needsReview: w.needsReview,

@@ -13,5 +13,13 @@
 - [x] Public repo `sora200419/evm-tx-engine` pushed; CI green on f1ff557 (37 tests)
 - [x] README "Status" states what was verified
 
-## Slice 2: ERC-20 indexer
-Not started. If time is short, prefer an ERC-20 withdrawal over a half-built indexer.
+## Slice 2: ERC-20 withdrawals
+- [x] Test tokens (standard, no return value, returns false, takes a fee), compiled by `scripts/compile-tokens.sh`
+- [x] Allowlist with per-token limits, simulation, token balance, Transfer log check, replacement
+- [x] First `harness-review` of this slice: gas margin too small for an emptied recipient; six guards had no test (both fixed)
+- [x] 55 guard-removal mutations, each caught by a test
+- [x] Re-review: PASS
+- [ ] Push, CI green
+
+## Slice 3: ERC-20 deposit indexer
+Not started.

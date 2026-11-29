@@ -13,6 +13,9 @@ export interface Withdrawal {
   requestHash: string;
   from: Hex;
   to: Hex;
+  /** null for native ETH. */
+  token: Hex | null;
+  /** In the smallest unit: wei, or the token's own unit. */
   amount: bigint;
   status: WithdrawalStatus;
   nonce: number | null;
@@ -40,6 +43,7 @@ interface WithdrawalRow {
   request_hash: string;
   from_address: Hex;
   to_address: Hex;
+  token_address: Hex | null;
   amount: string;
   status: WithdrawalStatus;
   nonce: string | null;
@@ -65,6 +69,7 @@ const withdrawal = (r: WithdrawalRow): Withdrawal => ({
   requestHash: r.request_hash,
   from: r.from_address,
   to: r.to_address,
+  token: r.token_address,
   amount: BigInt(r.amount),
   status: r.status,
   nonce: r.nonce === null ? null : Number(r.nonce),
@@ -98,15 +103,16 @@ export class Withdrawals {
     chainId: number;
     from: string;
     to: string;
+    token: string | null;
     amount: bigint;
     at: Date;
   }): Promise<Withdrawal | null> {
     const rows = await this.db.query<WithdrawalRow>(
-      `INSERT INTO withdrawals (id, idempotency_key, request_hash, chain_id, from_address, to_address, amount, status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING', $8, $8)
+      `INSERT INTO withdrawals (id, idempotency_key, request_hash, chain_id, from_address, to_address, token_address, amount, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, $9)
        ON CONFLICT (idempotency_key) DO NOTHING
        RETURNING *`,
-      [w.id, w.idempotencyKey, w.requestHash, w.chainId, w.from, w.to, w.amount.toString(), w.at],
+      [w.id, w.idempotencyKey, w.requestHash, w.chainId, w.from, w.to, w.token, w.amount.toString(), w.at],
     );
     return rows[0] ? withdrawal(rows[0]) : null;
   }
@@ -180,10 +186,21 @@ export class Withdrawals {
     return rows[0].max === null ? null : Number(rows[0].max);
   }
 
-  /** Worst-case cost of signed transactions that are not mined yet (nonce >= minedCount). */
+  /** Units of one token that signed, not yet mined transactions will move. */
+  async reservedToken(from: string, token: string, minedCount: number): Promise<bigint> {
+    const rows = await this.db.query<{ total: string }>(
+      `SELECT coalesce(sum(amount), 0)::text AS total FROM withdrawals
+        WHERE from_address = $1 AND token_address = $2 AND nonce >= $3 AND ${OPEN}`,
+      [from, token, minedCount],
+    );
+    return BigInt(rows[0].total);
+  }
+
+  /** Worst-case ETH cost of signed transactions that are not mined yet (nonce >= minedCount). */
   async reserved(from: string, minedCount: number): Promise<bigint> {
     const rows = await this.db.query<{ total: string }>(
-      `SELECT coalesce(sum(w.amount + a.cost), 0)::text AS total
+      // A token amount is not ETH: only its gas is.
+      `SELECT coalesce(sum(CASE WHEN w.token_address IS NULL THEN w.amount ELSE 0 END + a.cost), 0)::text AS total
          FROM withdrawals w
          JOIN LATERAL (SELECT max(gas * max_fee_per_gas) AS cost FROM tx_attempts WHERE withdrawal_id = w.id) a ON true
         WHERE w.from_address = $1 AND w.nonce >= $2 AND w.status IN ('PENDING', 'SUBMITTED')`,

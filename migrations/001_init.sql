@@ -6,7 +6,7 @@ CREATE TABLE withdrawals (
   chain_id        integer NOT NULL,
   from_address    text NOT NULL,
   to_address      text NOT NULL,
-  -- NULL means native ETH. ERC-20 withdrawals are not implemented yet.
+  -- NULL means native ETH; otherwise the ERC-20 contract.
   token_address   text,
   amount          numeric(78, 0) NOT NULL CHECK (amount > 0),
   status          text NOT NULL CHECK (status IN ('PENDING', 'SUBMITTED', 'CONFIRMED', 'FAILED')),

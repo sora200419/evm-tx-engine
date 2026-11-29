@@ -17,7 +17,11 @@ The hot wallet's key and balance; the record of what has been sent.
 | Paying twice through retries | Unique idempotency key; stored signed bytes are re-sent | 20 racing requests; lost reply; never received |
 | Two transfers on one nonce | Redis lock, plus unique constraint | 50 concurrent, with and without the lock |
 | Spending more than the wallet holds | Balance minus unmined signed transfers, checked under the lock | insufficient funds, unmined transfers |
-| Oversized withdrawal | Per-withdrawal limit | over the limit |
+| Oversized withdrawal | Per-withdrawal limit (ETH, and one per token), checked again at signing; a token listed twice stops startup | over the limit; the token's own limit; again when signing; listed twice |
+| Withdrawing an unknown or fake token | Allowlist; code and return value checked by simulation | allowlist; no code; answers false |
+| Recording a token transfer that did not happen | `CONFIRMED` needs the matching `Transfer` log | moved a different amount |
+| Tokens sent to their own contract | Rejected | the token's own limit (same test) |
+| Spending more tokens than the wallet holds | Token balance minus unmined signed transfers | against the token balance |
 | Paying a runaway fee | One ceiling for the first signature and for bumps | ceiling, above and exactly at it |
 | Signing for a real network | Startup refuses any chain id but 31337 | refuses to start |
 | Burning funds | The zero address is rejected | bad input |
