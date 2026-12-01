@@ -22,4 +22,9 @@
 - [x] Pushed; CI green on 21b5e8d (63 tests)
 
 ## Slice 3: ERC-20 deposit indexer
-Not started.
+- [x] Migration 002 (deposits, indexed blocks, cursor), indexer with reorg rollback, `GET /deposits`
+- [x] 20 tests in `test/deposits.spec.ts`; full suite 83 passing locally
+- [x] 21 guard-removal mutations, each caught by a test, files restored (sha256 checked)
+- [x] First `harness-review`: deposit key depended on the allowlist (now per token, migration 003); a missing block was taken for a reorg; empty log answers were accepted (now asked by block hash); a mid-write failure had no test. All fixed with tests.
+- [x] Re-review: PASS
+- [ ] Pushed; CI green

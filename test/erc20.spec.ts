@@ -72,6 +72,7 @@ async function start(overrides: Record<string, string> = {}, eth = parseEther("1
     CONFIRMATIONS: "3",
     STUCK_AFTER_MS: "3600000",
     MONITOR_INTERVAL_MS: "0",
+    INDEXER_INTERVAL_MS: "0",
     QUEUE_NAME: `test-${randomUUID()}`,
     MAX_WITHDRAWAL_WEI: "1000",
     TOKEN_LIMITS: [...Object.values(deployed), noCode].map((address) => `${address}:${LIMIT}`).join(","),

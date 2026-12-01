@@ -11,7 +11,8 @@ const schema = z.object({
   API_KEY: z.string().min(16, "must be at least 16 characters"),
   MAX_WITHDRAWAL_WEI: integer.default("1000000000000000000"),
   /**
-   * The ERC-20 tokens that may be withdrawn, each with its per-withdrawal limit in the token's
+   * The ERC-20 tokens that may be withdrawn, and whose deposits to the hot wallet are recorded (from the
+   * blocks scanned after a token is added), each with its per-withdrawal limit in the token's
    * smallest unit: "0xToken:1000000,0xOther:5000". Empty turns token withdrawals off.
    */
   TOKEN_LIMITS: z
@@ -32,6 +33,13 @@ const schema = z.object({
   /** 0 turns the background monitor off (tests call it directly). */
   MONITOR_INTERVAL_MS: integer.default("5000"),
   QUEUE_NAME: z.string().regex(/^[\w-]+$/).default("withdrawals"),
+  /** First block the deposit indexer scans when it has no cursor yet. */
+  INDEXER_START_BLOCK: integer.default("0"),
+  INDEXER_BATCH_BLOCKS: integer.default("100"),
+  /** 0 turns the background indexer off (tests call it directly). */
+  INDEXER_INTERVAL_MS: integer.default("5000"),
+  /** A deeper reorg stops the indexer instead of rolling that far back. */
+  MAX_REORG_DEPTH: integer.default("64"),
   PORT: integer.default("3000"),
 });
 
@@ -49,6 +57,10 @@ export interface Config {
   stuckAfterMs: number;
   monitorIntervalMs: number;
   queueName: string;
+  indexerStartBlock: bigint;
+  indexerBatchBlocks: bigint;
+  indexerIntervalMs: number;
+  maxReorgDepth: bigint;
   port: number;
 }
 
@@ -79,6 +91,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     stuckAfterMs: Number(v.STUCK_AFTER_MS),
     monitorIntervalMs: Number(v.MONITOR_INTERVAL_MS),
     queueName: v.QUEUE_NAME,
+    indexerStartBlock: BigInt(v.INDEXER_START_BLOCK),
+    indexerBatchBlocks: BigInt(Math.max(1, Number(v.INDEXER_BATCH_BLOCKS))),
+    indexerIntervalMs: Number(v.INDEXER_INTERVAL_MS),
+    maxReorgDepth: BigInt(v.MAX_REORG_DEPTH),
     port: Number(v.PORT),
   };
 }

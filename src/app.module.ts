@@ -4,6 +4,9 @@ import { Chain } from "./chain";
 import { CLOCK, systemClock } from "./common";
 import { CONFIG, Config } from "./config";
 import { Database } from "./database";
+import { DepositsController } from "./deposits/controller";
+import { Indexer } from "./deposits/indexer";
+import { Deposits } from "./deposits/repository";
 import { WalletLock } from "./wallet-lock";
 import { ApiKeyGuard, WithdrawalsController } from "./withdrawals/controller";
 import { Monitor } from "./withdrawals/monitor";
@@ -24,7 +27,7 @@ export class AppModule {
   static forConfig(config: Config): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, WithdrawalsController],
+      controllers: [HealthController, WithdrawalsController, DepositsController],
       providers: [
         { provide: CONFIG, useValue: config },
         { provide: CLOCK, useValue: systemClock },
@@ -35,6 +38,8 @@ export class AppModule {
         Sender,
         Monitor,
         WithdrawalQueue,
+        Deposits,
+        Indexer,
         ApiKeyGuard,
       ],
     };
