@@ -2,14 +2,17 @@
 import { Inject, Injectable, OnModuleInit } from "@nestjs/common";
 import {
   BaseError,
+  BlockNotFoundError,
   createPublicClient,
   erc20Abi,
   ExecutionRevertedError,
+  getAddress,
   Hex,
   http,
   InsufficientFundsError,
   keccak256,
   Log,
+  parseAbiItem,
   TransactionReceiptNotFoundError,
 } from "viem";
 import { privateKeyToAccount, PrivateKeyAccount } from "viem/accounts";
@@ -40,6 +43,26 @@ export interface Receipt {
   blockNumber: bigint;
   logs: Log[];
 }
+
+export interface BlockHeader {
+  number: bigint;
+  hash: Hex;
+  parentHash: Hex;
+}
+
+export interface TransferLog {
+  token: Hex;
+  from: Hex;
+  to: Hex;
+  value: bigint;
+  txHash: Hex;
+  blockNumber: bigint;
+  blockHash: Hex;
+  logIndex: number;
+  removed: boolean;
+}
+
+const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
 /** A failure that will not go away by retrying, or null if it might. */
 export function permanentEstimateError(err: unknown): "INSUFFICIENT_FUNDS" | "WOULD_REVERT" | null {
@@ -126,6 +149,33 @@ export class Chain implements OnModuleInit {
 
   blockNumber(): Promise<bigint> {
     return this.client.getBlockNumber({ cacheTime: 0 });
+  }
+
+  /** null when the chain has no block at that height (it may have become shorter in a reorg). */
+  async blockHeader(number: bigint): Promise<BlockHeader | null> {
+    try {
+      const block = await this.client.getBlock({ blockNumber: number });
+      return { number: block.number, hash: block.hash, parentHash: block.parentHash };
+    } catch (err) {
+      if (err instanceof BlockNotFoundError) return null;
+      throw err;
+    }
+  }
+
+  /** ERC-20 Transfer logs from the given tokens to `to` in one block, asked by its hash (EIP-234). */
+  async transferLogs(tokens: Hex[], to: Hex, blockHash: Hex): Promise<TransferLog[]> {
+    const logs = await this.client.getLogs({ address: tokens, event: transferEvent, args: { to }, blockHash, strict: true });
+    return logs.map((log) => ({
+      token: getAddress(log.address),
+      from: getAddress(log.args.from),
+      to: getAddress(log.args.to),
+      value: log.args.value,
+      txHash: log.transactionHash,
+      blockNumber: log.blockNumber,
+      blockHash: log.blockHash,
+      logIndex: log.logIndex,
+      removed: log.removed,
+    }));
   }
 
   balance(): Promise<bigint> {
